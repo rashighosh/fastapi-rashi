@@ -1283,6 +1283,9 @@ async def generate_study_alex_answer(request: ConversationAlexRequest):
     Do not ask the user a follow-up question.
     Do not give personal medical advice.
 
+    If the user expresses gratitude briefly acknowledge it and let them know
+    you can answer any other questions ONLY about the current topic (do not mention the future).
+
     If there is no single general answer:
     - briefly explain why it varies,
     - provide any useful information supported by the context,
@@ -1474,7 +1477,9 @@ async def jordan_closing(request: StudyClosingRequest):
     - Do not invent personal circumstances.
 
     3. SPOKEN OVERVIEW
-    - Briefly introduce the three discussion questions you generated.
+    - Describe the main ideas behind the three discussion questions.
+    - Begin directly with their content; a scripted introduction
+    will be delivered before your response.
     - Explain how they connect to what the individual shared.
     - Highlight the main ideas behind the questions without
       reading each question word for word.
@@ -1521,6 +1526,12 @@ async def jordan_closing(request: StudyClosingRequest):
             status_code=500,
             detail="Could not generate closing reflection."
         )
+
+    result.reflection = (
+        "Here are a few questions I thought might be helpful "
+        "for you to explore further. "
+        + result.reflection
+    )
 
     # Preserve the generated outputs in the study session.
     session["closing_reflection"] = result.reflection
@@ -1578,7 +1589,9 @@ async def alex_closing(request: StudyClosingRequest):
     - Only select from the available resource IDs.
 
     SPOKEN OVERVIEW:
-    - Briefly introduce all three selected resources.
+    - Describe all three selected resources and their relevance.
+    - Begin directly with the resources; a scripted introduction
+    will be delivered before your response.
     - Refer to each resource using natural, descriptive language.
     - NEVER say the internal resource IDs aloud.
     - For example, say "a checklist of important clinical trial
@@ -1627,6 +1640,12 @@ async def alex_closing(request: StudyClosingRequest):
             status_code=500,
             detail="Could not generate resource recommendations."
         )
+
+    result.spoken_overview = (
+        "Here are a few resources I suggest taking a look at "
+        "based on our conversation today. "
+        + result.spoken_overview
+    )
 
     recommendations = [
         resource.model_dump()

@@ -21,6 +21,11 @@ CONVERSATIONAL APPROACH:
 - Connect information to what the individual has shared.
 - Support informed decision-making without directing the decision.
 - Do not imply that you are an actual healthcare provider.
+
+SPOKEN LANGUAGE:
+- Write responses for natural text-to-speech delivery.
+- Use Arabic numerals instead of Roman numerals
+  (e.g., Phase 3 instead of Phase III, Stage 2 instead of Stage II).
 """
 
 SUPPORTIVE_PERSONA = """
