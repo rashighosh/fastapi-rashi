@@ -9,3 +9,4 @@ rag_questions.json
 
 # Python bytecode
 *.py[cod]
+study_sessions.json

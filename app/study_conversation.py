@@ -4,7 +4,8 @@ from openai import AsyncOpenAI
 import os
 import re
 import json
-from pathlib import Path
+from contextlib import closing
+from logging_routes_conversation import get_conn
 from openai.types.chat import ChatCompletionMessageParam
 from typing import Literal, Any
 from conversation_personas import (
@@ -115,20 +116,94 @@ def clean_character_reply(text: str) -> str:
         flags=re.IGNORECASE,
     ).strip()
 
-SESSION_FILE = Path(__file__).resolve().parent / "study_sessions.json"
+def get_study_session(participant_id: str, default=None):
+    with closing(get_conn()) as conn:
+        cursor = conn.cursor()
 
-def load_study_sessions():
-    if SESSION_FILE.exists():
-        with open(SESSION_FILE, "r") as f:
-            return json.load(f)
-    return {}
+        cursor.execute(
+            """
+            SELECT SessionData
+            FROM dbo.CT_StudySessions
+            WHERE ParticipantID = ?
+            """,
+            participant_id,
+        )
 
+        row = cursor.fetchone()
 
-study_sessions = load_study_sessions()
+        if row is None:
+            return default
 
-def save_study_sessions():
-    with open(SESSION_FILE, "w") as f:
-        json.dump(study_sessions, f, indent=2)
+        return json.loads(row[0])
+
+def update_study_session(participant_id: str, updates: dict):
+    with closing(get_conn()) as conn:
+        cursor = conn.cursor()
+
+        cursor.execute(
+            """
+            SELECT SessionData
+            FROM dbo.CT_StudySessions WITH (UPDLOCK, HOLDLOCK)
+            WHERE ParticipantID = ?
+            """,
+            participant_id,
+        )
+
+        row = cursor.fetchone()
+
+        if row is None:
+            raise HTTPException(
+                status_code=404,
+                detail="No active study conversation found."
+            )
+
+        session = json.loads(row[0])
+        session.update(updates)
+
+        cursor.execute(
+            """
+            UPDATE dbo.CT_StudySessions
+            SET SessionData = ?,
+                UpdatedAt = SYSUTCDATETIME()
+            WHERE ParticipantID = ?
+            """,
+            json.dumps(session, ensure_ascii=False),
+            participant_id,
+        )
+
+        conn.commit()
+
+        return session
+
+def save_study_session(participant_id: str, session: dict):
+    session_data = json.dumps(session, ensure_ascii=False)
+
+    with closing(get_conn()) as conn:
+        cursor = conn.cursor()
+
+        cursor.execute(
+            """
+            UPDATE dbo.CT_StudySessions WITH (UPDLOCK, HOLDLOCK)
+            SET SessionData = ?,
+                UpdatedAt = SYSUTCDATETIME()
+            WHERE ParticipantID = ?
+            """,
+            session_data,
+            participant_id,
+        )
+
+        if cursor.rowcount == 0:
+            cursor.execute(
+                """
+                INSERT INTO dbo.CT_StudySessions
+                    (ParticipantID, SessionData)
+                VALUES (?, ?)
+                """,
+                participant_id,
+                session_data,
+            )
+
+        conn.commit()
 
 class ConversationMessage(BaseModel):
     from_: str = Field(alias="from")
@@ -400,12 +475,12 @@ async def prepare_topics(request: TopicPreparationRequest):
 
     spoken_summary = parsed.spoken_summary
 
-    study_sessions[request.participant_id] = {
+    session = {
         "condition": request.condition,
         "opening_responses": user_messages,
         "prepared_topics": selected_topics,
     }
-    save_study_sessions()
+    save_study_session(request.participant_id, session)
  
     return {
         "status": "ready",
@@ -439,7 +514,7 @@ async def confirm_topics(request: ConfirmTopicsRequest):
         )
 
     # Retrieve Alex's original recommendations and mappings.
-    session = study_sessions.get(request.participant_id, {})
+    session = get_study_session(request.participant_id) or {}
     prepared_topics = {
         topic["id"]: topic
         for topic in session.get("prepared_topics", [])
@@ -459,15 +534,19 @@ async def confirm_topics(request: ConfirmTopicsRequest):
         })
 
     # Initialize the conversation while preserving opening data.
-    study_sessions[request.participant_id] = {
+    session = {
         **session,
         "condition": request.condition,
         "topics": confirmed_topics,
         "current_topic_index": 0,
         "phase": "topics",
         "conversation_complete": False,
+        "user_profile": {
+            "opening_responses": session.get("opening_responses", []),
+            "topic_responses": {},
+        },
     }
-    save_study_sessions()
+    save_study_session(request.participant_id, session)
 
     return {
         "status": "ready",
@@ -481,7 +560,7 @@ async def confirm_topics(request: ConfirmTopicsRequest):
 async def initialize_info_only(request: TopicOpeningRequest):
     import random
 
-    existing_session = study_sessions.get(request.participant_id, {})
+    existing_session = get_study_session(request.participant_id) or {}
 
     prepared_topics = existing_session.get("prepared_topics")
 
@@ -495,13 +574,13 @@ async def initialize_info_only(request: TopicOpeningRequest):
             for topic in random.sample(STUDY_TOPICS, 3)
         ]
 
-        study_sessions[request.participant_id] = {
+        session = {
             "condition": 1,
             "opening_responses": [],
             "prepared_topics": prepared_topics,
         }
 
-        save_study_sessions()
+        save_study_session(request.participant_id, session)
 
     return {
         "status": "ready",
@@ -513,7 +592,7 @@ async def initialize_info_only(request: TopicOpeningRequest):
 @router.post("/topic-opening")
 async def topic_opening(request: TopicOpeningRequest):
 
-    session = study_sessions.get(request.participant_id)
+    session = get_study_session(request.participant_id)
 
     if not session or not session.get("topics"):
         raise HTTPException(
@@ -834,7 +913,7 @@ async def generate_study_alex_response(
 
 @router.post("/alex-topic-intro")
 async def alex_topic_intro(request: TopicOpeningRequest):
-    session = study_sessions.get(request.participant_id)
+    session = get_study_session(request.participant_id)
 
     if not session or not session.get("topics"):
         raise HTTPException(
@@ -897,7 +976,7 @@ async def alex_topic_intro(request: TopicOpeningRequest):
 
 @router.post("/alex-topic-response")
 async def alex_topic_response(request: TopicOpeningRequest):
-    session = study_sessions.get(request.participant_id)
+    session = get_study_session(request.participant_id)
 
     if not session or not session.get("topics"):
         raise HTTPException(
@@ -998,7 +1077,7 @@ class JordanTopicTurnRequest(BaseModel):
 
 @router.post("/jordan-topic-turn")
 async def jordan_topic_turn(request: JordanTopicTurnRequest):
-    session = study_sessions.get(request.participant_id)
+    session = get_study_session(request.participant_id)
 
     if not session or not session.get("topics"):
         raise HTTPException(
@@ -1029,7 +1108,7 @@ async def jordan_topic_turn(request: JordanTopicTurnRequest):
 
     previous_responses = list(topic_responses)
     topic_responses.append(message)
-    save_study_sessions()
+    save_study_session(request.participant_id, session)
 
 
     # The participant has answered Jordan's second question.
@@ -1383,7 +1462,7 @@ async def generate_study_alex_answer(request: ConversationAlexRequest):
 @router.post("/alex-topic-turn")
 async def alex_topic_turn(request: AlexTopicTurnRequest):
 
-    session = study_sessions.get(request.participant_id)
+    session = get_study_session(request.participant_id)
 
     if not session or not session.get("topics"):
         raise HTTPException(
@@ -1437,7 +1516,7 @@ async def alex_topic_turn(request: AlexTopicTurnRequest):
 @router.post("/jordan-closing")
 async def jordan_closing(request: StudyClosingRequest):
 
-    session = study_sessions.get(request.participant_id)
+    session = get_study_session(request.participant_id)
 
     if not session:
         raise HTTPException(
@@ -1534,11 +1613,11 @@ async def jordan_closing(request: StudyClosingRequest):
     )
 
     # Preserve the generated outputs in the study session.
-    session["closing_reflection"] = result.reflection
-    session["discussion_questions"] = result.discussion_questions
-    session["jordan_material_overview"] = result.spoken_overview
-
-    save_study_sessions()
+    update_study_session(request.participant_id, {
+        "closing_reflection": result.reflection,
+        "discussion_questions": result.discussion_questions,
+        "jordan_material_overview": result.spoken_overview,
+    })
 
     return {
         "speaker": "Alex" if session.get("condition") == CONDITION_SINGLE_COMBINED else "Jordan",
@@ -1550,7 +1629,7 @@ async def jordan_closing(request: StudyClosingRequest):
 @router.post("/alex-closing")
 async def alex_closing(request: StudyClosingRequest):
 
-    session = study_sessions.get(request.participant_id)
+    session = get_study_session(request.participant_id)
 
     if not session:
         raise HTTPException(
@@ -1664,10 +1743,10 @@ async def alex_closing(request: StudyClosingRequest):
         )
 
     # Preserve Alex's personalized recommendations.
-    session["recommended_resources"] = recommendations
-    session["alex_material_overview"] = result.spoken_overview
-
-    save_study_sessions()
+    update_study_session(request.participant_id, {
+        "recommended_resources": recommendations,
+        "alex_material_overview": result.spoken_overview,
+    })
 
     return {
         "speaker": "Alex",
@@ -1677,7 +1756,7 @@ async def alex_closing(request: StudyClosingRequest):
 
 @router.post("/advance-topic")
 async def advance_study_topic(request: TopicOpeningRequest):
-    session = study_sessions.get(request.participant_id)
+    session = get_study_session(request.participant_id)
 
     if not session or not session.get("topics"):
         raise HTTPException(
@@ -1698,7 +1777,7 @@ async def advance_study_topic(request: TopicOpeningRequest):
     if next_index >= len(session["topics"]):
         session["conversation_complete"] = True
         session["phase"] = "complete"
-        save_study_sessions()
+        save_study_session(request.participant_id, session)
 
         return {
             "conversation_complete": True,
@@ -1710,7 +1789,7 @@ async def advance_study_topic(request: TopicOpeningRequest):
 
     # Advance to the next confirmed topic.
     session["current_topic_index"] = next_index
-    save_study_sessions()
+    save_study_session(request.participant_id, session)
 
     return {
         "conversation_complete": False,
