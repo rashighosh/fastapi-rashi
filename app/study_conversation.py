@@ -30,6 +30,13 @@ CONDITION_SINGLE_INFO = 1
 CONDITION_SINGLE_COMBINED = 2
 CONDITION_MULTIPLE = 3
 
+def get_elicitation_persona(condition):
+    return (
+        INFORMATIONAL_PERSONA
+        if condition == CONDITION_SINGLE_COMBINED
+        else SUPPORTIVE_PERSONA
+    )
+
 rag: Any = None
 preprocess_question: Any = None
 clean_alex_answer: Any = None
@@ -305,17 +312,21 @@ async def opening_message(request: OpeningMessageRequest):
 
     speaker = "Alex" if request.condition == 2 else "Jordan"
 
-    system_prompt = SUPPORTIVE_PERSONA + """
+    system_prompt = get_elicitation_persona(request.condition) + """
     Your task is to briefly reflect back what the individual has shared
     so far about their healthcare experiences, priorities, needs,
     concerns, or questions.
 
-    - Capture what matters to them in their own words when possible.
+    - Capture the meaning of what the individual shared while
+    maintaining your assigned communication style.
+    - Use vocabulary and phrasing consistent with your person and communication instructions
     - Preserve the personal context they have shared.
     - Do not turn their experiences into clinical trial questions.
     - Do not interpret, evaluate, or add assumptions.
     - Keep your response to 1-2 short sentences.
     - Do not ask questions or provide factual information.
+    - Perform this reflective task while maintaining
+    your assigned communication style.
     """
 
     user_messages = [
@@ -393,7 +404,11 @@ async def prepare_topics(request: TopicPreparationRequest):
     - Select three different topics.
 
     Also write a brief spoken_summary that:
-    - Explicitly names all three topics using their exact names.
+    - Explicitly name all three selected topics using their
+    full human-readable names from AVAILABLE TOPICS.
+    - NEVER use internal topic IDs in the spoken_summary.
+    - Internal topic IDs should ONLY appear in the topic_id
+    fields of the JSON response.
     - Explains how the topics relate to what the individual shared.
     - Uses professional, natural spoken language.
     - Directly addresses the individual.
@@ -613,7 +628,7 @@ async def topic_opening(request: TopicOpeningRequest):
         "topic_responses": {},
     })
 
-    system_prompt = SUPPORTIVE_PERSONA + """
+    system_prompt = get_elicitation_persona(session.get("condition")) + """
     Your task is to begin a conversation about the current topic
     by exploring the individual's own healthcare experiences.
 
@@ -642,7 +657,8 @@ async def topic_opening(request: TopicOpeningRequest):
     Your task is to begin a conversation about the current topic
     by inviting the participant to share a relevant personal experience.
 
-    1. Briefly introduce the topic in one casual sentence.
+    1. Briefly introduce the topic in one sentence using
+        your assigned communication style.
        Reference something the participant previously mentioned
        about this topic when relevant.
     2. Ask ONE short, open-ended question inviting the participant
@@ -686,11 +702,18 @@ async def topic_opening(request: TopicOpeningRequest):
     ).strip()
 
     # Provide a natural transition into each topic.
-    topic_opening_messages = [
-        "Alright, let's dive into the first topic!",
-        "Okay, time to move on to our next topic.",
-        "Alright, we're on the last topic!"
-    ]
+    if session.get("condition") == CONDITION_SINGLE_COMBINED:
+        topic_opening_messages = [
+            "Let's begin with the first topic.",
+            "We'll move on to the next topic now.",
+            "Let's now consider our final topic."
+        ]
+    else:
+        topic_opening_messages = [
+            "Alright, let's dive into the first topic!",
+            "Okay, time to move on to our next topic!",
+            "Great, we're on the last topic!"
+        ]
 
     jordan_reply = topic_opening_messages[topic_index] + " " + jordan_reply
 
@@ -739,6 +762,23 @@ async def generate_topic_factual_content(topic: str):
     Use ONLY the provided source context.
 
     Extract the main factual information needed to briefly introduce this topic.
+
+    FACTUAL GROUNDING:
+    - Preserve the conditions, exceptions, limitations, and
+      qualifications stated in the source material.
+    - Distinguish general clinical trial practices from
+      arrangements that vary by individual trial.
+    - Do not turn possibilities into guarantees.
+    - Do not generalize findings from a specific trial,
+      treatment, or population to all clinical trials.
+    - Do not infer facts that are not explicitly supported
+      by the source material.
+    - Preserve uncertainty when information is incomplete.
+    - If the sources do not address an aspect of the topic,
+      do not fill the gap using your own knowledge.
+    - Be particularly careful when describing insurance
+      coverage, financial assistance, treatment discontinuation,
+      alternative treatments, and safety procedures.
 
     Do not:
     - personalize the information,
@@ -836,12 +876,31 @@ async def generate_study_alex_response(
     - Do not recommend specific trials or assess eligibility.
     - Do not assume the individual wants to join a clinical trial.
     - Do not overstate potential benefits or minimize potential risks.
+    - Preserve all relevant qualifications and limitations
+    from the provided factual content.
+    - Distinguish general practices from trial-specific arrangements.
+    - Do not present possible benefits, services, protections,
+    or treatment options as guaranteed.
+    - Do not imply that a particular trial will meet the
+    individual's needs or preferences.
+    - When information varies by trial, insurance plan,
+    or healthcare circumstances, clearly communicate that variation.
+    - If the available information is insufficient to answer
+    a concern, acknowledge that limitation rather than speculating.
+    - When appropriate, explain what information the individual
+    could confirm with their healthcare provider or research team.
     - If the factual content does not address a relevant concern,
     acknowledge that limitation.
 
-    Keep your response concise and conversational.
+    Keep your response concise and suitable for spoken delivery.
     Use accessible language while maintaining a professional tone.
-    Keep your response to 150 words or less.
+    Aim for 80-100 words, with a maximum of 120 words.
+    Prioritize the most relevant information rather than
+    providing a comprehensive overview of the topic.
+    Avoid repeating information or adding unnecessary background.
+    Do not sacrifice factual accuracy or important qualifications
+    for brevity.
+    Do not include a concluding summary or navigation instructions.
     Do not ask follow-up questions.
     """
 
@@ -876,10 +935,29 @@ async def generate_study_alex_response(
         - Do not recommend specific trials or assess eligibility.
         - Do not assume the individual wants to join a clinical trial.
         - Do not overstate potential benefits or minimize potential risks.
+        - Preserve all relevant qualifications and limitations
+        from the provided factual content.
+        - Distinguish general practices from trial-specific arrangements.
+        - Do not present possible benefits, services, protections,
+        or treatment options as guaranteed.
+        - Do not imply that a particular trial will meet the
+        individual's needs or preferences.
+        - When information varies by trial, insurance plan,
+        or healthcare circumstances, clearly communicate that variation.
+        - If the available information is insufficient to answer
+        a concern, acknowledge that limitation rather than speculating.
+        - When appropriate, explain what information the individual
+        could confirm with their healthcare provider or research team.
 
-        Keep your response concise and conversational.
+        Keep your response concise and suitable for spoken delivery.
         Use accessible language while maintaining a professional tone.
-        Keep your response to 150 words or less.
+        Aim for 80-100 words, with a maximum of 120 words.
+        Prioritize the most relevant information rather than
+        providing a comprehensive overview of the topic.
+        Avoid repeating information or adding unnecessary background.
+        Do not sacrifice factual accuracy or important qualifications
+        for brevity.
+        Do not include a concluding summary or navigation instructions.
         Do not ask follow-up questions.
         """
 
@@ -1026,27 +1104,28 @@ async def alex_topic_response(request: TopicOpeningRequest):
     # Provide topic-specific navigation instructions.
     topic_closing_messages = [
         (
-            "Alright, those are some of the key points about this topic. "
+            "These are some of the key points about this topic. "
             if session.get("condition") == CONDITION_SINGLE_INFO
             else
-            "Alright, that's some of the information I thought would be most relevant "
-            "to you based on what you shared. "
+            "These are some of the points most relevant "
+            "to what you've shared. "
         )
-        + "You're welcome to continue asking me questions about this topic, or "
-        "whenever you are ready to move on, click the Next Topic button.",
+        + "You're welcome to ask additional questions about this topic. "
+        "When you're ready to proceed, click the Next Topic button.",
 
         (
-            "Okay, those are the key points I wanted to highlight on this topic. "
+            "These are the key points I wanted to highlight. "
             if session.get("condition") == CONDITION_SINGLE_INFO
             else
-            "Okay, those are the particular points I wanted to highlight given what you shared. "
+            "These are the points I wanted to highlight "
+            "given what you've shared. "
         )
-        + "Again, you can ask me anything else you'd like to know about this topic, "
-        "or you can move on to the next topic whenever you're ready.",
+        + "You may ask additional questions about this topic "
+        "or proceed to the next topic when you're ready.",
 
-        "Alright, those are the key points I wanted to share with you "
-        "on this topic. You're welcome to ask any additional questions about it "
-        "before we move on to concluding our conversation."
+        "These are the key points I wanted to share with you "
+        "on this topic. You're welcome to ask any additional "
+        "questions before we conclude our conversation."
     ]
 
     alex_reply += " " + topic_closing_messages[
@@ -1196,6 +1275,49 @@ async def jordan_topic_turn(request: JordanTopicTurnRequest):
     # Their response is already saved, so Alex can now take over.
     if len(topic_responses) >= 2:
 
+        acknowledgment_prompt = get_elicitation_persona(
+            session.get("condition")
+        ) + """
+        Briefly acknowledge the specific need, preference,
+        or concern expressed in the participant's latest message.
+
+        - Use only one short sentence, maximum 20 words.
+        - Maintain your assigned communication style.
+        - Ground your acknowledgment in what they actually shared.
+        - Do not praise, judge, or evaluate their response.
+        - Do not assume feelings or introduce new concerns.
+        - Do not ask another question.
+        - Do not provide information or advice.
+        - Do not thank the participant or introduce the next step.
+          A scripted transition will follow your acknowledgment.
+        - Return only the acknowledgment.
+        """
+
+        completion = await client.chat.completions.create(
+            model=MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": acknowledgment_prompt,
+                },
+                {
+                    "role": "user",
+                    "content": f"""
+                    CURRENT TOPIC:
+                    {topic["id"]}
+
+                    LATEST PARTICIPANT MESSAGE:
+                    {message}
+                    """,
+                },
+            ],
+            temperature=0.5,
+        )
+
+        acknowledgment = (
+            completion.choices[0].message.content or ""
+        ).strip()
+
         handoff_messages = [
             "Got it, thanks for talking through all that with me! "
             "Let's see what info Doctor Alex has about it.",
@@ -1210,30 +1332,32 @@ async def jordan_topic_turn(request: JordanTopicTurnRequest):
 
         if session.get("condition") == CONDITION_SINGLE_COMBINED:
             handoff_messages = [
-                "Got it, thanks for talking through all that with me! "
-                "Let's explore some information related to what you've shared.",
+                "Thank you for sharing your perspective. "
+                "I'll now provide some information related to what you've shared.",
 
-                "Alright, good to know! Now, let's look at some information "
-                "that might be helpful for you.",
+                "Thank you for explaining your circumstances. "
+                "Let's review some information that may be relevant to you.",
 
-                "Okay, thanks for sharing that with me! "
-                "Let's explore some useful information about this last topic."
+                "Thank you for sharing that with me. "
+                "I'll now explain some relevant information about our final topic."
             ]
 
         return {
             "speaker": "Alex" if session.get("condition") == CONDITION_SINGLE_COMBINED else "Jordan",
             "topic_id": topic["id"],
-            "jordan_reply": handoff_messages[topic_index],
+            "jordan_reply": (
+                f"{acknowledgment} {handoff_messages[topic_index]}"
+            ).strip(),
             "elicitation_complete": True,
             "user_profile": profile,
         }
 
-    system_prompt = SUPPORTIVE_PERSONA + """
+    system_prompt = get_elicitation_persona(session.get("condition")) + """
     Your task is to build on what the individual has shared
     and explore what matters to them about the current topic.
 
-    - Briefly acknowledge what they shared in a natural,
-    conversational way.
+    - Briefly acknowledge what they shared in your assigned
+    communication style.
     - Acknowledge their experience without praising, approving,
     judging, or evaluating their choices or behavior.
     - Ask a follow-up question that naturally builds on what
@@ -1248,7 +1372,9 @@ async def jordan_topic_turn(request: JordanTopicTurnRequest):
     - Do not ask about resolving or managing a specific past
     situation.
     - Do not force a connection to clinical trial participation.
-    - Keep your response brief and conversational.
+    - Keep your response brief and suitable for spoken delivery.
+    - Perform this supportive task while maintaining
+    your assigned communication style.
     - Do not assume how they feel or what they want.
     - Do not provide factual information or medical advice.
     - Do not invent personal circumstances or concerns.
@@ -1427,7 +1553,24 @@ async def generate_study_alex_answer(request: ConversationAlexRequest):
     Treat that memory only as conversation context, not as factual evidence.
     Use PRIOR TOPIC SUMMARIES only when relevant to understand the user's context.
     Treat them as conversation memory, not factual evidence.
-    Use ONLY the provided context as factual evidence.
+    Use ONLY the retrieved source context as factual evidence.
+
+    FACTUAL GROUNDING:
+    - Preserve relevant qualifications, exceptions, and limitations
+      from the retrieved sources.
+    - Do not introduce factual claims unsupported by the sources.
+    - Do not turn possibilities into guarantees.
+    - Distinguish general clinical trial practices from
+      trial-specific arrangements.
+    - Do not guarantee insurance coverage, financial assistance,
+      treatment availability, safety, or treatment outcomes.
+    - Do not treat previous character responses or participant
+      statements as verified factual evidence.
+    - If the retrieved sources do not adequately address the
+      question, explicitly acknowledge that limitation.
+    - When appropriate, explain what the individual could confirm
+      with their healthcare provider or research team.
+    - Prioritize factual accuracy over providing a complete answer.
 
     Respond directly to the factual question, uncertainty, assumption,
     or misunderstanding expressed by the user.
@@ -1606,7 +1749,7 @@ async def jordan_closing(request: StudyClosingRequest):
             detail="No active study conversation found."
         )
 
-    system_prompt = SUPPORTIVE_PERSONA + """
+    system_prompt = get_elicitation_persona(session.get("condition")) + """
     Your task is to conclude a conversation about clinical trial
     participation by helping the individual prepare for potential
     future conversations with people they trust.
@@ -1614,10 +1757,14 @@ async def jordan_closing(request: StudyClosingRequest):
     Generate three things:
 
     1. CLOSING REFLECTION
+    - Briefly introduce the suggested discussion questions and
+    explain how they relate to the individual's expressed needs.
+    - Maintain your assigned communication style throughout.
+    - Introduce the questions only once, without redundant phrasing.
     - Briefly acknowledge the perspectives and experiences
       the individual shared throughout the conversation.
     - Reflect what matters to them personally.
-    - Keep it warm, casual, and conversational.
+    - Maintain your assigned communication style.
     - Use no more than 2-3 short sentences.
     - Do not evaluate their decisions or assume how they feel.
     - Do not introduce new information or ask a follow-up question.
@@ -1644,8 +1791,8 @@ async def jordan_closing(request: StudyClosingRequest):
     - Explain how they connect to what the individual shared.
     - Highlight the main ideas behind the questions without
       reading each question word for word.
-    - Speak directly to the individual in a warm, casual,
-      peer-like manner.
+    - Speak directly to the individual using your assigned
+    communication style.
     - Use 2-3 short sentences, no more than 50 words total.
     - Do not ask a follow-up question or encourage trial participation.
     - This overview will be spoken after the individual chooses
@@ -1687,12 +1834,6 @@ async def jordan_closing(request: StudyClosingRequest):
             status_code=500,
             detail="Could not generate closing reflection."
         )
-
-    result.reflection = (
-        "Here are a few questions I thought might be helpful "
-        "for you to explore further. "
-        + result.reflection
-    )
 
     # Preserve the generated outputs in the study session.
     update_study_session(request.participant_id, {
@@ -1751,8 +1892,10 @@ async def alex_closing(request: StudyClosingRequest):
 
     SPOKEN OVERVIEW:
     - Describe all three selected resources and their relevance.
-    - Begin directly with the resources; a scripted introduction
-    will be delivered before your response.
+    - Begin with a brief, professional introduction to the
+      recommended resources, then describe their relevance.
+    - Introduce the recommendations only once.
+    - Avoid repeating introductory phrases or information.
     - Refer to each resource using natural, descriptive language.
     - NEVER say the internal resource IDs aloud.
     - For example, say "a checklist of important clinical trial
@@ -1801,12 +1944,6 @@ async def alex_closing(request: StudyClosingRequest):
             status_code=500,
             detail="Could not generate resource recommendations."
         )
-
-    result.spoken_overview = (
-        "Here are a few resources I suggest taking a look at "
-        "based on our conversation today. "
-        + result.spoken_overview
-    )
 
     recommendations = [
         resource.model_dump()
