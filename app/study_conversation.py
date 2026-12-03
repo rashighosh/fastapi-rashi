@@ -1068,12 +1068,93 @@ async def alex_topic_response(request: TopicOpeningRequest):
         "alex_reply": alex_reply,
     }
 
-
+class PilotResponseRequest(BaseModel):
+    character: Literal["doctor", "companion"]
+    message: str
+    topic: str = "Getting Help with Participation"
 
 class JordanTopicTurnRequest(BaseModel):
     participant_id: str
     message: str
 
+@router.post("/pilot-generate-response")
+async def pilot_generate_response(request: PilotResponseRequest):
+
+    message = request.message.strip()
+
+    if not message:
+        raise HTTPException(
+            status_code=400,
+            detail="Message cannot be empty."
+        )
+
+    persona = (
+        INFORMATIONAL_PERSONA
+        if request.character == "doctor"
+        else SUPPORTIVE_PERSONA
+    )
+
+    system_prompt = persona + """
+    Your task in this exchange is to build on what the
+    individual has shared and explore what matters to
+    them about the current topic.
+
+    - Briefly acknowledge what they shared in your assigned
+      communication style without praising or evaluating their choices.
+    - Ask exactly ONE short, open-ended follow-up question
+      that naturally builds on what they just shared.
+      Do not ask multiple questions in the same response.
+    - Explore what would be helpful to them rather than
+      asking about specific solutions or available services.
+    - Use their experiences to better understand their
+      broader needs and preferences.
+    - Do not assume how they feel or what they want.
+    - Do not provide factual information or medical advice.
+    - Do not invent personal circumstances or concerns.
+    - Keep your response brief and suitable for spoken delivery.
+
+    Perform this supportive task while maintaining
+    your assigned communication style.
+    """
+
+    user_prompt = f"""
+    CURRENT TOPIC:
+    {request.topic}
+
+    LATEST PARTICIPANT MESSAGE:
+    {message}
+
+    The participant was invited to share a relevant
+    experience from their healthcare, treatment,
+    or caregiving journey.
+
+    Briefly acknowledge what they shared in your assigned
+    communication style. Do not repeat or summarize their
+    message unnecessarily.
+
+    Phrase your acknowledgment, question, and communication style and tone using
+    your assigned communication style.
+
+    Do not force a connection to clinical trial participation.
+    """
+
+    completion = await client.chat.completions.create(
+        model=MODEL,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        temperature=0.5,
+    )
+
+    reply = (
+        completion.choices[0].message.content or ""
+    ).strip()
+
+    return {
+        "character": request.character,
+        "reply": reply,
+    }
 
 @router.post("/jordan-topic-turn")
 async def jordan_topic_turn(request: JordanTopicTurnRequest):
@@ -1153,7 +1234,8 @@ async def jordan_topic_turn(request: JordanTopicTurnRequest):
 
     - Briefly acknowledge what they shared in a natural,
     conversational way.
-    - Show interest in their perspective without evaluating it.
+    - Acknowledge their experience without praising, approving,
+    judging, or evaluating their choices or behavior.
     - Ask a follow-up question that naturally builds on what
     they just shared.
     - Explore what matters to them, rather than trying to
