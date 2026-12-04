@@ -64,30 +64,83 @@ def configure_study_conversation(
     preprocess_question = preprocess_func
     clean_alex_answer = clean_alex_answer_func
 
+# Adapted from Kao et al. (2018), Table 2.
+# Topic names adapted for readability.
+# Original question wording retained.
+
 STUDY_TOPICS = [
     {
-        "id": "cost",
-        "name": "Costs of Participating",
+        "id": "purpose",
+        "name": "Purpose of Clinical Trials",
+        "questions": [
+            "What is this trial aiming to do?",
+        ],
     },
     {
-        "id": "support",
-        "name": "Getting Help with Participation",
+        "id": "treatments",
+        "name": "Clinical Trial Treatments",
+        "questions": [
+            "How does the trial drug differ from the standard/other treatment?",
+        ],
     },
     {
-        "id": "logistics",
-        "name": "Transportation and Financial Support",
+        "id": "design",
+        "name": "How Clinical Trials Are Designed",
+        "questions": [
+            "What is my chance of receiving the trial drug?",
+            "What is my chance of receiving a placebo drug if part of the trial?",
+        ],
     },
     {
-        "id": "doctor",
-        "name": "Keeping My Doctor Informed",
+        "id": "participation",
+        "name": "What Participation Involves",
+        "questions": [
+            "What is required of me if I choose to participate in this trial?",
+            "How often is the trial drug administered?",
+            "Is an overnight stay at hospital needed?",
+            "What is the length of trial treatment?",
+            "Will I be able to receive other treatments during trial participation?",
+            "Will I have any costs to pay?",
+            "What happens at the end of the trial if the drug has not been beneficial for me?",
+            "What happens to me if I have been withdrawn from the trial before end of the trial?",
+            "What happens to me if the study is stopped unexpectedly?",
+        ],
     },
     {
-        "id": "side_effects",
-        "name": "Side Effects",
+        "id": "risks",
+        "name": "Risks and Side Effects",
+        "questions": [
+            "Will the trial drug have any interaction with other drugs I may be taking?",
+            "What are the possible risks to me of participation?",
+            "What are the possible side effects of the trial drug?",
+            "What is the likely impact of participation on my daily life?",
+            "What are the likely discomforts from study procedures?",
+            "What are the likely discomforts from study participation?",
+        ],
     },
     {
-        "id": "quality",
-        "name": "Quality of Care",
+        "id": "benefits",
+        "name": "Potential Benefits",
+        "questions": [
+            "What are the possible benefits to me of participation?",
+            "What are the possible benefits of participation to my survival?",
+            "What are the possible benefits of participation to my quality of life?",
+            "What are the possible benefits to me of participation in the trial compared with standard treatment?",
+            "What is the anticipated efficacy of the trial drug?",
+        ],
+    },
+    {
+        "id": "rights_care",
+        "name": "My Rights and Quality of Care",
+        "questions": [
+            "What are the alternative treatment options if I do not want to participate in the trial?",
+            "Will participation in the trial affect my future treatment options?",
+            "How does trial care differ from standard care/practice?",
+            "Is there any possibility that the trial is inferior to standard treatment?",
+            "What are my rights to enroll or withdraw from the trial?",
+            "Who can I contact for further information or if I have any questions?",
+            "Who will monitor my cancer progress?",
+        ],
     },
 ]
 
@@ -248,12 +301,13 @@ class TopicPreparationRequest(BaseModel):
 
 class TopicRecommendation(BaseModel):
     topic_id: Literal[
-        "cost",
-        "support",
-        "logistics",
-        "doctor",
-        "side_effects",
-        "quality",
+        "purpose",
+        "treatments",
+        "design",
+        "participation",
+        "risks",
+        "benefits",
+        "rights_care",
     ]
     explanation: str
     user_excerpt: str | None
@@ -387,8 +441,14 @@ async def prepare_topics(request: TopicPreparationRequest):
         if item.from_.lower() in ("user", "participant")
     ]
 
-    topic_options = "\n".join(
-        f"{topic['id']}: {topic['name']}"
+    topic_options = "\n\n".join(
+        f"Topic ID: {topic['id']}\n"
+        f"Topic Name: {topic['name']}\n"
+        "Associated information needs (example questions):\n"
+        + "\n".join(
+            f"- {question}"
+            for question in topic["questions"]
+        )
         for topic in STUDY_TOPICS
     )
 
@@ -404,6 +464,15 @@ async def prepare_topics(request: TopicPreparationRequest):
 
     AVAILABLE TOPICS:
     {topic_options}
+
+    Use the associated information needs under each topic
+    to understand its scope and identify its relevance to
+    what the individual has shared.
+
+    These questions represent potential information needs
+    within each topic. They are provided as context for
+    topic selection, not as questions to ask or answer
+    at this stage.
 
     For each selected topic:
     - Consider what the individual has shared about themselves,
@@ -437,7 +506,7 @@ async def prepare_topics(request: TopicPreparationRequest):
     {{
     "topics": [
         {{
-        "topic_id": "cost",
+        "topic_id": "participation",
         "explanation": "Brief explanation",
         "user_excerpt": "Relevant individual perspective or null"
         }}
@@ -688,9 +757,21 @@ async def topic_opening(request: TopicOpeningRequest):
 
     The topic recommendation contains:
     - "name": The topic selected for discussion.
+    - "questions": Potential information needs associated with this topic.
     - "explanation": Alex's interpretation of why this topic is relevant.
     - "user_excerpt": The specific participant concern Alex identified
-      as relevant to this topic (which may be paraphrased).
+    as relevant to this topic (which may be paraphrased).
+
+    Use the associated questions to understand the scope of
+    the topic and identify relevant areas to explore.
+
+    Do not ask these questions directly or treat them as a
+    checklist. Instead, use them as context for formulating
+    a question about the participant's own experiences,
+    circumstances, priorities, or concerns.
+
+    Prioritize areas that relate to what the participant
+    has already shared.
 
     Use the user_excerpt to identify which concern to explore.
     Refer to the participant's original responses for their actual wording.
@@ -835,10 +916,23 @@ async def generate_study_search_query(topic_name: str, user_profile: dict):
     Generate one search query for a clinical trial education
     vector database.
 
-    Use the current topic and any directly relevant concerns,
-    needs, or circumstances the participant expressed.
+    Prioritize the participant's expressed experiences,
+    circumstances, needs, concerns, and preferences when
+    determining what information to retrieve.
 
-    Focus on the current topic. Do not invent information.
+    Use the current topic to contextualize these needs
+    within clinical trial participation.
+
+    Focus on retrieving information that would be personally
+    relevant to the participant rather than providing a
+    comprehensive overview of the topic.
+
+    If the participant has not expressed a relevant need
+    or concern, generate a general search query about
+    the current topic.
+
+    Do not invent information or assume concerns that
+    the participant has not expressed.
 
     Return only the search query.
     """
@@ -1166,7 +1260,7 @@ async def alex_topic_response(request: TopicOpeningRequest):
 class PilotResponseRequest(BaseModel):
     character: Literal["doctor", "companion"]
     message: str
-    topic: str = "Getting Help with Participation"
+    topic: str = "What Participation Involves"
 
 class JordanTopicTurnRequest(BaseModel):
     participant_id: str
@@ -1411,6 +1505,15 @@ async def jordan_topic_turn(request: JordanTopicTurnRequest):
     user_prompt = f"""
     CURRENT TOPIC:
     {json.dumps(topic, indent=2)}
+    The questions associated with the current topic are
+    provided only to contextualize the topic's scope.
+
+    Prioritize what the participant has actually shared.
+    Do not introduce new concerns simply because they
+    appear in the associated questions.
+
+    The participant's needs do not have to correspond
+    directly to any of the example questions.
 
     PARTICIPANT'S ORIGINAL RESPONSES TO THE OPENING QUESTION:
     {json.dumps(profile["opening_responses"])}
