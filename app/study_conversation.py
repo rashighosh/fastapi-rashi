@@ -26,15 +26,23 @@ client = AsyncOpenAI(
 
 MODEL = UF_LOCAL_MODEL
 
-CONDITION_SINGLE_INFO = 1
-CONDITION_SINGLE_COMBINED = 2
+CONDITION_BASELINE = 0
+CONDITION_SINGLE_CONSISTENT = 1
+CONDITION_SINGLE_ADAPTIVE = 2
 CONDITION_MULTIPLE = 3
 
 def get_elicitation_persona(condition):
     return (
         INFORMATIONAL_PERSONA
-        if condition == CONDITION_SINGLE_COMBINED
+        if condition == CONDITION_SINGLE_CONSISTENT
         else SUPPORTIVE_PERSONA
+    )
+
+def get_elicitation_speaker(condition):
+    return (
+        "Jordan"
+        if condition == CONDITION_MULTIPLE
+        else "Alex"
     )
 
 rag: Any = None
@@ -304,13 +312,17 @@ class NextStepsSelectedRequest(BaseModel):
 @router.post("/opening-message")
 async def opening_message(request: OpeningMessageRequest):
 
-    if request.condition not in (2, 3):
+    if request.condition not in (
+        CONDITION_SINGLE_CONSISTENT,
+        CONDITION_MULTIPLE,
+        CONDITION_SINGLE_ADAPTIVE,
+    ):
         raise HTTPException(
             status_code=400,
-            detail="Opening needs elicitation is only available for conditions 2 and 3."
+           detail="Opening needs elicitation is only available for conditions 1, 2, and 3."
         )
 
-    speaker = "Alex" if request.condition == 2 else "Jordan"
+    speaker = get_elicitation_speaker(request.condition)
 
     system_prompt = get_elicitation_persona(request.condition) + """
     Your task is to briefly reflect back what the individual has shared
@@ -359,10 +371,14 @@ async def opening_message(request: OpeningMessageRequest):
 @router.post("/prepare-topics")
 async def prepare_topics(request: TopicPreparationRequest):
 
-    if request.condition not in (2, 3):
+    if request.condition not in (
+        CONDITION_SINGLE_CONSISTENT,
+        CONDITION_MULTIPLE,
+        CONDITION_SINGLE_ADAPTIVE,
+    ):
         raise HTTPException(
             status_code=400,
-            detail="Topic preparation is only available for conditions 2 and 3."
+            detail="Topic preparation is only available for conditions 1, 2, and 3."
         )
 
     user_messages = [
@@ -579,7 +595,7 @@ async def initialize_info_only(request: TopicOpeningRequest):
 
     prepared_topics = existing_session.get("prepared_topics")
 
-    if not prepared_topics or existing_session.get("condition") != 1:
+    if not prepared_topics or existing_session.get("condition") != CONDITION_BASELINE:
         prepared_topics = [
             {
                 **topic,
@@ -590,7 +606,7 @@ async def initialize_info_only(request: TopicOpeningRequest):
         ]
 
         session = {
-            "condition": 1,
+            "condition": CONDITION_BASELINE,
             "opening_responses": [],
             "prepared_topics": prepared_topics,
         }
@@ -702,7 +718,7 @@ async def topic_opening(request: TopicOpeningRequest):
     ).strip()
 
     # Provide a natural transition into each topic.
-    if session.get("condition") == CONDITION_SINGLE_COMBINED:
+    if session.get("condition") == CONDITION_SINGLE_CONSISTENT:
         topic_opening_messages = [
             "Let's begin with the first topic.",
             "We'll move on to the next topic now.",
@@ -718,7 +734,7 @@ async def topic_opening(request: TopicOpeningRequest):
     jordan_reply = topic_opening_messages[topic_index] + " " + jordan_reply
 
     return {
-        "speaker": "Alex" if session.get("condition") == CONDITION_SINGLE_COMBINED else "Jordan",
+        "speaker": get_elicitation_speaker(session.get("condition")),
         "topic_id": topic["id"],
         "topic_name": topic_name,
         "user_excerpt": user_excerpt,
@@ -922,7 +938,7 @@ async def generate_study_alex_response(
     appear in the retrieved information.
     """
 
-    if condition == CONDITION_SINGLE_INFO:
+    if condition == CONDITION_BASELINE:
         system_prompt = INFORMATIONAL_PERSONA + """
         Your task is to provide factual information about the current
         topic related to clinical trial participation.
@@ -1081,7 +1097,7 @@ async def alex_topic_response(request: TopicOpeningRequest):
     condition = session["condition"]
 
     # Generate a condition-specific retrieval query.
-    if condition == CONDITION_SINGLE_INFO:
+    if condition == CONDITION_BASELINE:
         search_query = topic["name"]
     else:
         search_query = await generate_study_search_query(
@@ -1105,7 +1121,7 @@ async def alex_topic_response(request: TopicOpeningRequest):
     topic_closing_messages = [
         (
             "These are some of the key points about this topic. "
-            if session.get("condition") == CONDITION_SINGLE_INFO
+            if session.get("condition") == CONDITION_BASELINE
             else
             "These are some of the points most relevant "
             "to what you've shared. "
@@ -1115,7 +1131,7 @@ async def alex_topic_response(request: TopicOpeningRequest):
 
         (
             "These are the key points I wanted to highlight. "
-            if session.get("condition") == CONDITION_SINGLE_INFO
+            if session.get("condition") == CONDITION_BASELINE
             else
             "These are the points I wanted to highlight "
             "given what you've shared. "
@@ -1330,7 +1346,7 @@ async def jordan_topic_turn(request: JordanTopicTurnRequest):
             "to get some useful info."
         ]
 
-        if session.get("condition") == CONDITION_SINGLE_COMBINED:
+        if session.get("condition") == CONDITION_SINGLE_CONSISTENT:
             handoff_messages = [
                 "Thank you for sharing your perspective. "
                 "I'll now provide some information related to what you've shared.",
@@ -1342,8 +1358,20 @@ async def jordan_topic_turn(request: JordanTopicTurnRequest):
                 "I'll now explain some relevant information about our final topic."
             ]
 
+        elif session.get("condition") == CONDITION_SINGLE_ADAPTIVE:
+            handoff_messages = [
+                "Got it, thanks for talking through all that with me! "
+                "Let me share some info that might be helpful.",
+
+                "Alright, good to know! "
+                "Let's look at some info that might be helpful for you.",
+
+                "Okay, thanks for sharing that with me! "
+                "Let me share some useful info about our last topic."
+            ]
+
         return {
-            "speaker": "Alex" if session.get("condition") == CONDITION_SINGLE_COMBINED else "Jordan",
+            "speaker": get_elicitation_speaker(session.get("condition")),
             "topic_id": topic["id"],
             "jordan_reply": (
                 f"{acknowledgment} {handoff_messages[topic_index]}"
@@ -1443,7 +1471,7 @@ async def jordan_topic_turn(request: JordanTopicTurnRequest):
     ).strip()
 
     return {
-        "speaker": "Alex" if session.get("condition") == CONDITION_SINGLE_COMBINED else "Jordan",
+        "speaker": get_elicitation_speaker(session.get("condition")),
         "topic_id": topic["id"],
         "jordan_reply": jordan_reply,
         "user_profile": profile,
@@ -1529,8 +1557,9 @@ async def generate_study_alex_answer(request: ConversationAlexRequest):
     context_str = "\n\n---\n\n".join(context_list)
 
     if request.condition in (
-        CONDITION_SINGLE_INFO,
-        CONDITION_SINGLE_COMBINED,
+        CONDITION_BASELINE,
+        CONDITION_SINGLE_CONSISTENT,
+        CONDITION_SINGLE_ADAPTIVE,
     ):
         entry_instruction = (
             "Naturally connect the factual response to what the user just expressed, "
@@ -1726,7 +1755,7 @@ async def alex_topic_turn(request: AlexTopicTurnRequest):
         history=request.history,
         earlier_memory=f"Current discussion topic: {topic['name']}",
         prior_topic_summaries=participant_context,
-        condition=session.get("condition", 3),
+        condition=session.get("condition", CONDITION_MULTIPLE),
     )
 
     result = await generate_study_alex_answer(alex_request)
@@ -1843,7 +1872,7 @@ async def jordan_closing(request: StudyClosingRequest):
     })
 
     return {
-        "speaker": "Alex" if session.get("condition") == CONDITION_SINGLE_COMBINED else "Jordan",
+        "speaker": get_elicitation_speaker(session.get("condition")),
         "reflection": result.reflection,
         "discussion_questions": result.discussion_questions,
         "spoken_overview": result.spoken_overview,

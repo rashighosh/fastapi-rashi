@@ -54,7 +54,7 @@ def get_conn():
 
 class ConversationEnteredLog(BaseModel):
     participant_id: str = Field(min_length=1)
-    c: int
+    c: Literal[0, 1, 2, 3]
     condition_name: str
 
 class CompanionSelectedLog(BaseModel):
