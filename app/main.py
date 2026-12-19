@@ -32,6 +32,15 @@ import glob
 import io
 import soundfile as sf
 import time
+import os
+import boto3
+
+_secrets = boto3.client("secretsmanager", region_name="us-east-1")
+
+def _secret(name):
+    return _secrets.get_secret_value(SecretId=name)["SecretString"]
+
+RASHI_LITELLM_KEY = _secret("rashi-fast-api/litellm-key")
 
 load_dotenv()
 
@@ -42,7 +51,7 @@ origins = ["https://clinical-trial-conversation.d3mhus154b7dn6.amplifyapp.com", 
 
 # UF base URL for using LLM's w liteLLM + litellm api key
 base_url = "https://api.ai.it.ufl.edu"
-RASHI_LITELLM_KEY = os.getenv('RASHI_LITELLM_KEY')
+# RASHI_LITELLM_KEY = os.getenv('RASHI_LITELLM_KEY')
 
 # Function to build a local RAG (From UF AI Agents Workshop)
 # ---- Choose an embedding model available on your Navigator proxy ----

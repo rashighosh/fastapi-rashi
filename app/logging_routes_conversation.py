@@ -6,6 +6,14 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
+import boto3
+
+_secrets = boto3.client("secretsmanager", region_name="us-east-1")
+
+def _secret(name):
+    return _secrets.get_secret_value(SecretId=name)["SecretString"]
+
+DB_PASSWORD = _secret("rashi-fast-api/db-password")
 
 load_dotenv()
 
@@ -41,7 +49,7 @@ def get_conn():
         f"SERVER={os.getenv('DB_SERVER')};"
         f"DATABASE={os.getenv('DB_DATABASE')};"
         f"UID={os.getenv('DB_USER')};"
-        f"PWD={os.getenv('DB_PASSWORD')};"
+        f"PWD={DB_PASSWORD};"
         "Encrypt=yes;TrustServerCertificate=yes;"
     )
 
