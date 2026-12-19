@@ -12,11 +12,18 @@ from conversation_personas import (
     INFORMATIONAL_PERSONA,
     SUPPORTIVE_PERSONA,
 )
+import boto3
+
+_secrets = boto3.client("secretsmanager", region_name="us-east-1")
+
+def _secret(name):
+    return _secrets.get_secret_value(SecretId=name)["SecretString"]
+
+RASHI_LITELLM_KEY = _secret("rashi-fast-api/litellm-key")
 
 router = APIRouter(prefix="/study", tags=["Study Conversation"])
 
 base_url = "https://api.ai.it.ufl.edu"
-RASHI_LITELLM_KEY = os.getenv('RASHI_LITELLM_KEY')
 UF_LOCAL_MODEL = 'gpt-oss-20b'
 
 client = AsyncOpenAI(
